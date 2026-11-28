@@ -16,3 +16,7 @@ env/
 *.swp
 .DS_Store
 Thumbs.db
+
+# ---------- Fichiers de word et autres
+*.docx
+modifT2.md

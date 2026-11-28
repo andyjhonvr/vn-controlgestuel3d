@@ -67,8 +67,9 @@ class HandSegmenter:
     def _foreground_mask(self, frame: np.ndarray) -> np.ndarray:
         # Un mur gris et une paume peuvent avoir la même luminosité, mais pas la
         # même couleur : conserver cette différence au lieu de convertir en gris.
-        diff = cv2.absdiff(frame, cv2.convertScaleAbs(self.background)).max(axis=2)
-        fg = (diff > self.cfg.bg_diff_thresh).astype(np.uint8) * 255
+        diff = cv2.absdiff(frame, cv2.convertScaleAbs(self.background))
+        limit = (self.cfg.bg_diff_thresh,) * 3
+        fg = cv2.bitwise_not(cv2.inRange(diff, (0, 0, 0), limit))
         radius = max(0, int(self.cfg.fg_recovery_px))
         if radius:
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
