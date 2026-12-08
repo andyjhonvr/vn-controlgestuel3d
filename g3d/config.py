@@ -17,7 +17,9 @@ class SegmentationConfig:
     # Morphologie et filtrage du contour
     morph_kernel: int = 3               # noyau plus fin pour préserver les espaces entre doigts
     morph_close_iterations: int = 1     # éviter de fusionner des doigts proches
-    min_hand_area_ratio: float = 0.01   # aire minimale de la main / aire de l'image
+    min_hand_area_ratio: float = 0.004  # la main reste admissible quand elle s'éloigne
+    bg_chroma_diff_thresh: int = 11    # contraste Cr/Cb minimal avec le fond
+    branch_neck_ratio: float = 0.012   # rayon d'érosion / petit côté de l'image
     max_hand_area_ratio: float = 0.40   # rejeter les silhouettes envahissant l'image (torse, fond)
     max_arm_border_ratio: float = 0.45  # largeur occupée sur chaque bord / longueur de ce bord
     # La silhouette DOIT toucher le bord gauche, droit ou bas via l'avant-bras.
@@ -29,6 +31,10 @@ class SegmentationConfig:
     wrist_dip_ratio: float = 0.85       # le poignet est plus étroit que 85 % de la paume
     palm_min_ratio: float = 0.5         # la paume fait au moins 50 % du plus grand disque inscrit
     profile_bin_px: int = 4             # pas du profil de largeur (px)
+    track_chroma_margin: int = 8        # extension vers Cr haut et Cb bas autour de la main suivie
+    track_fg_ratio: float = 0.75        # fraction du seuil de contraste pendant le suivi local
+    track_missing_frames: int = 2       # garder la position pour la recherche après une perte brève
+    shadow_gap_px: int = 14             # coupure locale de peau récupérable sur l'avant-plan
 
 
 @dataclass

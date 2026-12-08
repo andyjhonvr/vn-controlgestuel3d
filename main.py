@@ -16,7 +16,7 @@ from g3d.config import Config
 from g3d.crop import crop_to_size
 from g3d.depth import StereoRig, calibrate_palm_radius, load_palm, mono_depth_cm, save_palm
 from g3d.gestures import EventLogger, GestureEngine, Sample
-from g3d.hand import HandSegmenter, draw_hand, extract_hand, hand_protect_mask
+from g3d.hand import HandSegmenter, draw_hand
 from g3d.player import VideoPlayer
 from g3d.zone import ControlZone
 
@@ -87,7 +87,7 @@ def main(argv=None):
     radii = deque(maxlen=cfg.depth.palm_calib_frames)
 
     # Itération 8 : stéréo si une 2e caméra ET data/stereo.npz sont disponibles
-    rig, cap2, seg2, prev_point2 = None, None, None, None
+    rig, cap2, seg2 = None, None, None
     st = None
     if it >= 8:
         st = load_stereo(args.stereo)
@@ -129,7 +129,6 @@ def main(argv=None):
               if gestures_enabled else None)
     last_reason = ""
     show_mask, show_diag = True, False
-    prev_point = None
     mouse_ready = False
     exit_code = 0
     print("Gardez la main hors du champ pendant l'apprentissage du fond (~1 s).")
@@ -156,15 +155,11 @@ def main(argv=None):
         if mono is not None and engine is None:
             cfg.depth.focal_px = focal_for_frame(mono["K"], mono["size"], width)
         # Calculs sur l'image brute; le miroir sert seulement à l'affichage
-        mask = seg.segment(frame)
-        obs = extract_hand(mask, cfg.seg, prev_point, cfg.fingers,
-                           analyze_fingers=not detection_only)
-        prev_point = obs.point if obs is not None else None
-        seg.update_background(hand_protect_mask(mask.shape, obs))
+        mask, obs = seg.process(frame, cfg.fingers, analyze_fingers=not detection_only)
         if obs is not None:
             radii.append(obs.palm_radius)
 
-        obs2, mask2, frame2 = None, None, None
+        obs2, frame2 = None, None
         if cap2 is not None:
             ok2, frame2 = cap2.read()
             if ok2:
@@ -176,10 +171,7 @@ def main(argv=None):
                     break
                 if args.crop:
                     frame2 = crop_to_size(frame2, size1)
-                mask2 = seg2.segment(frame2)
-                obs2 = extract_hand(mask2, cfg.seg, prev_point2, cfg.fingers, analyze_fingers=False)
-                prev_point2 = obs2.point if obs2 is not None else None
-                seg2.update_background(hand_protect_mask(mask2.shape, obs2))
+                _, obs2 = seg2.process(frame2, cfg.fingers, analyze_fingers=False)
 
         # Main → échantillon → moteur de gestes → lecteur
         z, in_zone = None, True
@@ -273,7 +265,7 @@ def main(argv=None):
             cv2.imshow("Diagnostic", diagnostic_mosaic(seg, mask))
         if cap2 is not None and frame2 is not None:
             v2 = draw_hand(frame2, obs2) if obs2 is not None else frame2.copy()
-            cv2.imshow("Camera 2", cv2.resize(cv2.flip(v2, 1), (320, 240)))
+            cv2.imshow("Camera 2", cv2.resize(cv2.flip(v2, 1), size1))
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):
@@ -284,7 +276,6 @@ def main(argv=None):
             seg.reset_background()
             if seg2 is not None:
                 seg2.reset_background()
-            prev_point = prev_point2 = None
             print("Réapprentissage du fond...")
         if key == ord("d"):
             show_mask = not show_mask
