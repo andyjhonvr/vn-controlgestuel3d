@@ -49,9 +49,11 @@ def evaluate():
         together = extract_hand(cv2.bitwise_or(hand, face), prev_point=reference.point)
         counts['hand_kept'] += together is not None and together.point == reference.point
         counts['hand_removed'] += extract_hand(face, prev_point=reference.point) is None
-        # Une coupure du bras (manche/fond) doit suspendre la commande.
+        # Une coupure du bras (manche/fond) doit suspendre la commande. Depuis la revue
+        # webcam, un écart de moins de 3 % du bord est toléré (ombre, coude dans l'image) :
+        # la coupure testée est donc nette, 30 px (~6 %).
         floating = hand.copy()
-        floating[-3:, :] = floating[:, :3] = floating[:, -3:] = 0
+        floating[-30:, :] = floating[:, :30] = floating[:, -30:] = 0
         counts['floating_rejected'] += extract_hand(floating, prev_point=reference.point) is None
     print('Sur 120 scenes synthetiques :')
     for name, value in counts.items():

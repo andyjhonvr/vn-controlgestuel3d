@@ -10,11 +10,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from g3d.calibration import focal_for_frame, load_mono, load_stereo
+from g3d.calibration import focal_for_frame, load_mono, load_stereo, resize_to_width
 from g3d.config import Config
 from g3d.depth import StereoRig, calibrate_palm_radius, load_palm, mono_depth_cm, save_palm
 from g3d.gestures import EventLogger, GestureEngine, Sample
-from g3d.hand import HandSegmenter, draw_hand, extract_hand, hand_protect_mask
+from g3d.hand import HandSegmenter, draw_hand, explain_no_hand, extract_hand, hand_protect_mask
 from g3d.player import VideoPlayer
 from g3d.zone import ControlZone
 
@@ -56,6 +56,8 @@ def main(argv=None):
     ap.add_argument("--stereo", default=str(ROOT / "data" / "stereo.npz"))
     ap.add_argument("--palm", default=str(ROOT / "data" / "palm.json"))
     ap.add_argument("--log", default=str(ROOT / "results" / "events_log.csv"))
+    ap.add_argument("--verbose", action="store_true",
+                    help="afficher aussi chaque commande dans le terminal (déjà à l'écran et dans --log)")
     args = ap.parse_args(argv)
     it = args.iteration
     detection_only = it == 1
@@ -145,6 +147,8 @@ def main(argv=None):
         if cap2 is not None:
             ok2, frame2 = cap2.read()
             if ok2:
+                # même mise à l'échelle qu'à l'étalonnage (largeur de la caméra 1)
+                frame2 = resize_to_width(frame2, width)
                 mask2 = seg2.segment(frame2)
                 obs2 = extract_hand(mask2, cfg.seg, prev_point2, cfg.fingers, analyze_fingers=False)
                 prev_point2 = obs2.point if obs2 is not None else None
@@ -169,12 +173,14 @@ def main(argv=None):
             if event is not None:
                 player.handle(event)
                 last_reason = str(event)
-                print(last_reason)
+                if args.verbose:
+                    print(last_reason)
                 if logger is not None:
                     logger.log(event)
             while engine.suppressed:
                 blocked = engine.suppressed.popleft()
-                print(blocked)
+                if args.verbose:
+                    print(blocked)
                 if logger is not None:
                     logger.log(blocked)
 
@@ -204,7 +210,7 @@ def main(argv=None):
                 cv2.putText(vis, f"VOLUME (poing) Z={zf}  vol={engine.volume:.0f} %", (10, 30),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
         else:
-            txt = "aucune main"
+            txt = explain_no_hand(mask, cfg.seg)
         if zone_enabled:
             if ui["clicks"] is not None:
                 n = len(ui["clicks"])

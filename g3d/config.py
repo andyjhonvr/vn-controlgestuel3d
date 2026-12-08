@@ -19,6 +19,18 @@ class SegmentationConfig:
     # La silhouette DOIT toucher le bord gauche, droit ou bas via l'avant-bras.
     # Une tache flottante (ex. visage en mouvement) n'est jamais une main candidate.
     track_max_jump_ratio: float = 0.25  # distance max. ancien centre / nouveau contour, rapportée à la largeur
+    # Revue webcam (scènes C et D de tests/test_revue_webcam.py) :
+    # - le bras peut s'arrêter un peu avant le bord (ombre, manche, coude dans l'image) :
+    #   on accepte une silhouette à moins de 3 % du bord gauche, droit ou bas;
+    arm_border_margin_ratio: float = 0.03
+    # - visage + cou + épaules forment une tache énorme reliée au bas sur une grande largeur :
+    #   ce n'est pas une main (aire > 40 % de l'image ou plus de 45 % d'un bord occupé).
+    max_hand_area_ratio: float = 0.40
+    max_arm_border_ratio: float = 0.45
+    # Revue webcam (scène A) : une main perdue quelques secondes ne doit pas être absorbée
+    # par le fond, sinon elle n'est plus jamais vue au même endroit.
+    bg_protect_hold_frames: int = 150   # on protège sa dernière position encore 150 images (~5 s)
+    bg_skin_alpha_ratio: float = 0.1    # la peau qui bouge s'efface du fond 10 fois plus lentement
     # Centre de paume quand le bras entre dans l'image : on parcourt la silhouette depuis
     # le bout de la main vers le bras; la paume est le premier élargissement suivi d'un
     # rétrécissement (le poignet) d'au moins wrist_dip_ratio.
@@ -107,6 +119,29 @@ class CalibrationConfig:
     square_cm: float = 2.5                # côté d'une case, mesuré à la règle
     min_views: int = 10                   # images minimales pour étalonner
     max_rms_px: float = 0.5               # critère de réussite
+    # Capture : la 2e caméra (iPhone) arrive avec un retard de quelques images. Si le damier
+    # bouge, les deux vues ne montrent pas la même position → RMS stéréo élevé. On n'accepte
+    # une vue que si le déplacement typique des coins (médiane sur les coins) reste sous
+    # still_max_px pendant still_frames images, dans CHAQUE caméra.
+    # (3 déc. : 10 images / 0,6 px / pire coin → 2 vues acceptées sur 20 à la main.)
+    # tests/test_iter8_capture.py (main tenue, iPhone en retard de 4 images) : 6 images,
+    # 1,5 px, 1 image sans damier tolérée → ~16 vues sur 20 positions, décalage moyen
+    # entre caméras < 1 px; les paires restantes trop décalées sont retirées à l'étalonnage.
+    still_frames: int = 6                 # ≈ 0,2 s à 30 im/s
+    still_max_px: float = 1.5
+    still_max_missing: int = 1            # images sans damier tolérées dans la fenêtre
+    # Capture automatique : la vue est gardée dès que le damier est immobile, si elle est
+    # NOUVELLE (par rapport à chaque vue déjà gardée : inclinaison différente d'au moins
+    # auto_min_angle_deg OU centre déplacé d'au moins auto_min_shift_px), et au plus une vue
+    # toutes les auto_interval_s. (Une inclinaison de 10° ne déplace les coins que de ~2 px :
+    # comparer les coins seuls refusait les nouvelles inclinaisons.)
+    auto_capture: bool = True
+    auto_min_angle_deg: float = 8.0
+    auto_min_shift_px: float = 40.0
+    auto_interval_s: float = 0.8
+    # Étalonnage : une vue (ou une paire) dont l'erreur dépasse max(max_view_error_px,
+    # 2 × la médiane) est retirée (la pire d'abord), tant qu'il reste min_views vues.
+    max_view_error_px: float = 1.0
 
 
 @dataclass

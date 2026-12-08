@@ -39,6 +39,8 @@ class HandSegmenter:
         self.last_skin: Optional[np.ndarray] = None   # masques intermédiaires (diagnostic)
         self.last_fg: Optional[np.ndarray] = None
         self._last_gray: Optional[np.ndarray] = None
+        self._protect: Optional[np.ndarray] = None     # dernière main protégée (revue, scène A)
+        self._protect_left = 0
         k = self.cfg.morph_kernel
         self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
 
@@ -50,18 +52,38 @@ class HandSegmenter:
     def reset_background(self) -> None:
         """Relance l'apprentissage du fond (touche b). La main doit être hors du champ."""
         self.warmup_left = self.cfg.bg_warmup_frames
+        self._protect, self._protect_left = None, 0
 
     def _learn(self, gray: np.ndarray) -> None:
         self.background = gray.astype(np.float32)
 
     def update_background(self, protect: Optional[np.ndarray] = None) -> None:
         """Mise à jour lente du fond partout sauf dans `protect` (la main retenue).
-        À appeler après extract_hand, une fois la main choisie."""
+        À appeler après extract_hand, une fois la main choisie.
+
+        Si la main est perdue (protect = None), sa dernière position reste protégée
+        bg_protect_hold_frames images : une main immobile un instant non détectée (bras
+        coupé, manche) n'est pas absorbée par le fond. La peau qui bouge hors de la main
+        s'efface aussi plus lentement (bg_skin_alpha_ratio)."""
         if self.background is None or self._last_gray is None or self.warming_up:
             return
-        keep = None if protect is None else cv2.bitwise_not(protect)
-        cv2.accumulateWeighted(self._last_gray.astype(np.float32), self.background,
-                               self.cfg.bg_alpha, mask=keep)
+        c = self.cfg
+        if protect is not None:
+            self._protect, self._protect_left = protect, c.bg_protect_hold_frames
+        elif self._protect is not None and self._protect_left > 0:
+            protect, self._protect_left = self._protect, self._protect_left - 1
+        else:
+            self._protect = None
+        keep = np.full(self._last_gray.shape, 255, np.uint8)
+        if protect is not None:
+            keep = cv2.bitwise_not(protect)
+        frame = self._last_gray.astype(np.float32)
+        if self.last_skin is not None and self.last_fg is not None:
+            peau = cv2.bitwise_and(self.last_skin, self.last_fg)
+            lent = cv2.bitwise_and(keep, peau)
+            keep = cv2.bitwise_and(keep, cv2.bitwise_not(peau))
+            cv2.accumulateWeighted(frame, self.background, c.bg_alpha * c.bg_skin_alpha_ratio, mask=lent)
+        cv2.accumulateWeighted(frame, self.background, c.bg_alpha, mask=keep)
 
     def _foreground_mask(self, gray: np.ndarray) -> np.ndarray:
         diff = cv2.absdiff(gray, cv2.convertScaleAbs(self.background))
@@ -95,20 +117,42 @@ class HandSegmenter:
 
 
 # -------------------------------------------------------------- choix de la main
-def _touches_arm_border(contour: np.ndarray, shape) -> bool:
-    """Vrai si le contour touche le bord gauche, droit ou bas (entrée possible du bras)."""
+def _marges(shape, cfg: Optional[SegmentationConfig] = None):
+    """Largeur (px) des bandes de bord où l'avant-bras peut entrer : (côtés, bas)."""
     h, w = shape
+    ratio = (cfg or SegmentationConfig()).arm_border_margin_ratio
+    return max(2, int(round(ratio * w))), max(2, int(round(ratio * h)))
+
+
+def _touches_arm_border(contour: np.ndarray, shape, cfg: Optional[SegmentationConfig] = None) -> bool:
+    """Vrai si le contour touche (à la marge près) le bord gauche, droit ou bas."""
+    h, w = shape
+    mw, mh = _marges(shape, cfg)
     pts = contour[:, 0, :]
-    return bool(np.any(pts[:, 0] <= 1) or np.any(pts[:, 0] >= w - 2) or np.any(pts[:, 1] >= h - 2))
+    return bool(np.any(pts[:, 0] < mw) or np.any(pts[:, 0] >= w - mw) or np.any(pts[:, 1] >= h - mh))
+
+
+def _plausible_arm_border(contour: np.ndarray, shape, cfg: SegmentationConfig) -> bool:
+    """Un avant-bras occupe une petite partie du bord; visage + cou + épaules, une grande.
+    Filtre géométrique (pas une reconnaissance) : la silhouette est rejetée si, sur un bord
+    d'entrée, elle s'étend sur plus de max_arm_border_ratio de sa longueur."""
+    h, w = shape
+    mw, mh = _marges(shape, cfg)
+    x, y = contour.reshape(-1, 2).T
+    for vals, length in ((y[x < mw], h), (y[x >= w - mw], h), (x[y >= h - mh], w)):
+        if vals.size and int(vals.max()) - int(vals.min()) + 1 > cfg.max_arm_border_ratio * length:
+            return False
+    return True
 
 
 def _select_contour(contours, shape, prev_point, cfg: SegmentationConfig):
     min_area = cfg.min_hand_area_ratio * shape[0] * shape[1]
+    max_area = cfg.max_hand_area_ratio * shape[0] * shape[1]
     # La couleur et le mouvement ne distinguent pas une main d'un visage.
     # Exiger l'entree du bras a CHAQUE image, y compris pendant le suivi.
     # Sans cette preuve, ne transmettre aucune observation au moteur de gestes.
-    cands = [c for c in contours if cv2.contourArea(c) >= min_area
-             and _touches_arm_border(c, shape)]
+    cands = [c for c in contours if min_area <= cv2.contourArea(c) <= max_area
+             and _touches_arm_border(c, shape, cfg) and _plausible_arm_border(c, shape, cfg)]
     if not cands:
         return None
     if prev_point is None:
@@ -139,11 +183,19 @@ def _palm_center(filled: np.ndarray, cfg: SegmentationConfig):
     d'au moins (1 - wrist_dip_ratio).
     """
     dist = cv2.distanceTransform(filled, cv2.DIST_L2, 5)
-    border = np.zeros(filled.shape, bool)
-    border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
-    by, bx = np.nonzero((filled > 0) & border)
     _, r_global, _, c_global = cv2.minMaxLoc(dist)
-    if len(bx) == 0:                                  # main « flottante » : maximum global
+    # Entrée du bras : la bande de bord (gauche, droite ou bas, à la marge près) où la
+    # silhouette a le plus de pixels. Le haut n'est jamais une entrée de bras.
+    h, w = filled.shape
+    mw, mh = _marges(filled.shape, cfg)
+    bandes = []
+    for zone in (np.s_[:, :mw], np.s_[:, w - mw:], np.s_[h - mh:, :]):
+        b_mask = np.zeros(filled.shape, bool)
+        b_mask[zone] = True
+        by, bx = np.nonzero((filled > 0) & b_mask)
+        bandes.append((len(bx), bx, by))
+    n, bx, by = max(bandes, key=lambda t: t[0])
+    if n == 0:                                        # main « flottante » : maximum global
         return (float(c_global[0]), float(c_global[1])), float(r_global), None
 
     entry = (float(bx.mean()), float(by.mean()))
@@ -314,3 +366,16 @@ def draw_hand(img: np.ndarray, obs: HandObservation) -> np.ndarray:
         ex, ey = map(int, obs.arm_entry)
         cv2.circle(out, (ex, ey), 7, (0, 255, 255), -1)          # entrée du bras (jaune)
     return out
+
+
+def explain_no_hand(mask: np.ndarray, cfg: SegmentationConfig | None = None) -> str:
+    """Pourquoi aucune main n'est retenue (texte court, sans accents, pour l'affichage)."""
+    cfg = cfg or SegmentationConfig()
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    min_area = cfg.min_hand_area_ratio * mask.shape[0] * mask.shape[1]
+    grandes = [c for c in contours if cv2.contourArea(c) >= min_area]
+    if not grandes:
+        return "aucune main : rien de couleur peau ne bouge (mains hors champ + b = reapprendre le fond)"
+    if any(_touches_arm_border(c, mask.shape, cfg) for c in grandes):
+        return "tache rejetee : trop grande ou collee au visage/corps (ecartez la main)"
+    return "main detachee du bord : l'avant-bras doit sortir par le bas ou un cote de l'image"

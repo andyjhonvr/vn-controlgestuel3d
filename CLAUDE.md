@@ -232,6 +232,32 @@ La validation visuelle du nouveau mode à la webcam reste à faire par l'utilisa
   0,17 → 1,16 cm, mono 0,29 → 2,06 cm; chaîne image → Z stéréo 0,32 cm; zone 3D 6/6;
   volume 50 → 40 cm : stéréo 67,5 ± 0,9 %, mono 67,9 ± 1,5 %.
 
+**Étalonnage stéréo réel (3 déc. 2026) :** chaque caméra seule 0,3-0,4 px mais stéréo 0,9-1,1 px.
+Cause : damier tenu à la main + retard de l'iPhone → les deux vues d'une paire ne montrent pas la
+même position du damier. `capture_calibration.py` : espace refusé tant que les coins bougent de
+plus de 0,6 px sur 10 images dans une caméra (« IMMOBILE » / « BOUGE »); anciennes images rangées
+dans `calib_images/ancien_*`. `calibrate_*_robust` : retrait de la pire vue / paire tant qu'elle
+dépasse max(1 px, 2 × médiane), puis ajustement conjoint. `tests/test_iter8_calib_robuste.py`
+(6 paires sur 18 bougées de 2 mm / 0,6°) : RMS 0,59 → 0,24 px, erreur de base 1,3 → 0,5 mm;
+scène propre non dégradée. Sur les 16 paires réelles : 0,87 → 0,72 px (le filtre de capture
+est la vraie correction, à valider).
+Trop strict à la main (2 vues sur 20) → **capture automatique** : vue gardée seule dès que le
+damier est immobile (médiane des coins ≤ 1,5 px sur 6 images, 1 image sans damier tolérée) et
+nouvelle (inclinaison ≥ 8° ou centre ≥ 40 px de chaque vue gardée); `a` = auto oui/non,
+espace = manuel. `tests/test_iter8_capture.py` (main tenue, iPhone en retard de 4 images) :
+vues gardées 0 → ~14,5 sur 20 positions (≈ maximum possible), décalage entre caméras au moment
+gardé 0,3-0,8 px en moyenne. Écarté : comparer les coins seuls (10° d'inclinaison = 2 px).
+
+**Revue webcam (1er déc. 2026) :** symptômes à la webcam (point rouge sur le visage, Z = 180 cm
+à 30 cm, main perdue au-delà de 50 cm, poing plus reconnu après quelques essais). Banc
+`tests/test_revue_webcam.py` (chaîne complète sur scènes synthétiques avec fond, bruit,
+manche, visage + torse) : main perdue 3 s puis retrouvée au même endroit 0 % → 100 %; main
+jamais détectée puis bras visible 0 % → 100 %; avant-bras arrêté 10 px avant le bord 0 % → 100 %;
+visage + cou + épaules reliés au bas 0 % → 100 %; poing proche du bord haut et exposition qui
+change : déjà corrects (100 %). 7,7 ms par image (6,0 avant). Message à l'écran quand aucune main
+n'est retenue (`explain_no_hand`). Limite : un visage dont seul le cou étroit touche le bas reste
+candidat si la main est absente. Écarté : filtre des sauts de r (aggravait l'affichage, retiré).
+
 **Itération 9 (terminée en synthétique) :** `experiments/run_all.py` (≈ 35 s) → `results/fig1`
 à `fig7` + `summary.json`; `exp_real_hands.py` ajoute `fig8` si `data/real_hands/` contient
 des masques (`scripts/record_dataset.py`, touches 0-5). Résultats : doigts nominal 98,3 %,
@@ -242,6 +268,18 @@ Z stéréo 0,17 → 1,16 cm, mono 0,29 → 2,06 cm; faux retours 77 → 0; volum
 ---
 
 ## 6. Problèmes déjà résolus (à ne pas répéter)
+
+- « Plus aucune main / Z absurde après quelques essais » : une main immobile non détectée
+  (bras coupé) était absorbée par le fond en ~2 s; ensuite seul un bout d'avant-bras restait
+  visible (r faux, Z faux). Correction : la dernière main reste protégée 150 images et la peau
+  qui bouge s'efface 10 fois plus lentement. Régression : scènes A et A2 de `test_revue_webcam.py`.
+- Main perdue au-delà de ~50 cm (le coude entre dans l'image, l'avant-bras s'arrête juste
+  avant le bord) : tolérance de 3 % au bord (`arm_border_margin_ratio`). Le cas « coupure »
+  de `test_iter1_visage.py` passe de 3 px à 30 px pour rester une vraie coupure.
+- Point rouge sur le visage : visage + cou + épaules reliés au bas formaient la plus grande tache.
+  Rejet si aire > 40 % ou si plus de 45 % d'un bord est occupé (idée de la branche T2).
+- Filtre des sauts du rayon r (20 %) : essayé puis retiré, il pouvait garder une valeur fausse
+  à l'écran; la cause réelle était l'absorption de la main par le fond.
 
 - Retour naturel après un balayage compté comme balayage inverse (77/100 essais) :
   anti-retour de 2,5 s relatif au point de départ du balayage précédent → 0/100.
@@ -278,6 +316,16 @@ Z stéréo 0,17 → 1,16 cm, mono 0,29 → 2,06 cm; faux retours 77 → 0; volum
   lanceur `iteration1.py` et de l'option `--iteration 1`; aucune commande du lecteur
   n'est exécutée dans ce mode. Si le suivi échoue, réapprendre le fond avec `b`,
   main hors champ, et faire entrer l'avant-bras par le bas ou un côté.
+
+- Terminal encombré par une ligne par commande (volume surtout) : les événements ne sont
+  plus imprimés par défaut (déjà à l'écran et dans `results/events_log.csv`); `--verbose`
+  les réaffiche. `tests/test_main_simule.py` passe `--verbose` (il lit ces lignes).
+
+- RMS stéréo « TROP ÉLEVÉ » (0,9-1,1 px) alors que chaque caméra est bonne : damier qui bouge
+  pendant le retard de l'iPhone. Capture seulement si le damier est immobile dans les deux
+  caméras + retrait des paires aberrantes. Régression : `tests/test_iter8_calib_robuste.py`.
+- Capture « IMMOBILE » quasi impossible à la main (2/20) : capture automatique, critère sur la
+  médiane des coins (1,5 px / 6 images). Régression : `tests/test_iter8_capture.py`.
 
 | Symptôme | Cause | Solution |
 |---|---|---|

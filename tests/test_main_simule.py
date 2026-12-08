@@ -104,7 +104,7 @@ def lancer(it, extra=(), touches=None, clics=None):
             setattr(cv2, k, v)
         app.time.monotonic = h
         builtins.print = lambda *a, **kw: sortie.append(" ".join(str(x) for x in a))
-        app.main(["--iteration", str(it), *extra])
+        app.main(["--iteration", str(it), "--verbose", *extra])
     finally:
         for k, v in orig.items():
             setattr(cv2, k, v)
