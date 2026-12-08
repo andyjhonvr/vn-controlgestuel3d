@@ -149,7 +149,7 @@ def verifier_detection_benoit():
     frame = fond.copy()
     mask = main_synthetique(DOIGTS5, rng=np.random.default_rng(0))
     frame[mask > 0] = SKIN
-    obs = app.extract_hand(seg.segment(frame), cfg.seg)
+    _, obs = seg.process(frame)
     assert obs is not None and obs.fingers == 5
 
     engine = app.GestureEngine(640, cfg.gestures)

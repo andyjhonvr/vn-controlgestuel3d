@@ -42,9 +42,14 @@ def render_board(K, dist, rvec, tvec, pattern=(9, 6), square_cm=2.5, noise=2.0, 
     tex, origin = _texture(pattern, square_cm, ppc)
     w, h = size
     grid = np.stack(np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32)), -1)
-    und = cv2.undistortPoints(grid.reshape(-1, 1, 2), K, dist,
-                              criteria=(cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 20, 1e-6)
-                              ).reshape(-1, 2)
+    pixels = grid.reshape(-1, 1, 2)
+    undistort_iter = getattr(cv2, "undistortPointsIter", None)
+    if undistort_iter is None:
+        und = cv2.undistortPoints(pixels, K, dist)
+    else:
+        criteria = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 20, 1e-6)
+        und = undistort_iter(pixels, K, dist, None, None, criteria)
+    und = und.reshape(-1, 2)
     R, _ = cv2.Rodrigues(np.asarray(rvec, np.float64))
     M = np.column_stack([R[:, 0], R[:, 1], np.asarray(tvec, np.float64).reshape(3)])
     P = np.linalg.inv(M) @ np.vstack([und.T, np.ones(len(und))])

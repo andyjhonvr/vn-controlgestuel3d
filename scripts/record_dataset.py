@@ -9,7 +9,7 @@ import cv2
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from g3d.config import Config  # noqa: E402
-from g3d.hand import HandSegmenter, draw_hand, extract_hand, hand_protect_mask  # noqa: E402
+from g3d.hand import HandSegmenter, draw_hand  # noqa: E402
 
 
 def main():
@@ -22,15 +22,12 @@ def main():
     cap = cv2.VideoCapture(args.cam)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    seg, prev, n_saved = HandSegmenter(cfg.seg), None, 0
+    seg, n_saved = HandSegmenter(cfg.seg), 0
     while True:
         ok, frame = cap.read()
         if not ok:
             break
-        mask = seg.segment(frame)
-        obs = extract_hand(mask, cfg.seg, prev, cfg.fingers)
-        prev = obs.point if obs is not None else None
-        seg.update_background(hand_protect_mask(mask.shape, obs))
+        mask, obs = seg.process(frame, cfg.fingers)
         vis = cv2.flip(draw_hand(frame, obs) if obs is not None else frame.copy(), 1)
         lu = "-" if obs is None else str(obs.fingers)
         cv2.putText(vis, f"lu : {lu}   enregistres : {n_saved}   (0-5 = etiquette)", (10, 30),
